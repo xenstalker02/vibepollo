@@ -625,8 +625,15 @@ namespace platf::playnite::sync {
   }
 
   void write_and_refresh_apps(nlohmann::json &root, const std::string &apps_path) {
-    file_handler::write_file(apps_path.c_str(), root.dump(4));
-    confighttp::refresh_client_apps_cache(root, false);
+    if (file_handler::write_file(apps_path.c_str(), root.dump(4)) != 0) {
+      BOOST_LOG(warning) << "Could not complete Playnite application settings write.";
+      return;
+    }
+    // Preserve this caller's existing two-path behavior; failures are logged
+    // by the shared helper and must never trigger an automatic retry.
+    if (confighttp::refresh_client_apps_cache(root, false) != app_save::result::success) {
+      return;
+    }
   }
 
   std::unordered_set<std::string> current_auto_ids(const nlohmann::json &root) {

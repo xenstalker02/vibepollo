@@ -50,7 +50,9 @@ namespace file_handler {
     }
 
     out << contents;
-
-    return 0;
+    out.flush();
+    const bool written = out.good();
+    out.close();
+    return written && !out.fail() ? 0 : -1;
   }
 }  // namespace file_handler

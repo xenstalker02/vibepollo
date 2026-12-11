@@ -129,20 +129,31 @@ namespace confighttp {
     } catch (...) {}
   }
 
-  bool refresh_client_apps_cache(nlohmann::json &file_tree, bool sort_by_name) {
-    try {
+#ifdef SUNSHINE_TESTS
+  static std::function<bool(const std::string &)> app_reload_for_tests;
+  void set_app_reload_for_tests(std::function<bool(const std::string &)> reload) {
+    app_reload_for_tests = std::move(reload);
+  }
+#endif
+
+  app_save::result refresh_client_apps_cache(nlohmann::json &file_tree, bool sort_by_name) {
+    const auto result = app_save::persist_and_refresh([&] {
       if (sort_by_name) {
         sort_apps_by_name(file_tree);
       }
-      file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4));
-      proc::refresh(config::stream.file_apps, false);
-      return true;
-    } catch (const std::exception &e) {
-      BOOST_LOG(warning) << "refresh_client_apps_cache: failed: " << e.what();
-    } catch (...) {
-      BOOST_LOG(warning) << "refresh_client_apps_cache: failed (unknown)";
+      return file_handler::write_file(config::stream.file_apps.c_str(), file_tree.dump(4));
+    }, [&] {
+#ifdef SUNSHINE_TESTS
+      if (app_reload_for_tests) {
+        return app_reload_for_tests(config::stream.file_apps);
+      }
+#endif
+      return proc::refresh(config::stream.file_apps, false);
+    });
+    if (result != app_save::result::success) {
+      BOOST_LOG(warning) << app_save::error_message(result);
     }
-    return false;
+    return result;
   }
   namespace fs = std::filesystem;
   using enum confighttp::StatusCode;
@@ -1300,8 +1311,33 @@ namespace confighttp {
       std::string content = file_handler::read_file(config::stream.file_apps.c_str());
       nlohmann::json file_tree = nlohmann::json::parse(content);
 
-      // Migrate/merge the new app into the file tree.
-      proc::migrate_apps(&file_tree, &input_tree);
+      // Normalize existing identities before resolving this edit. UUID wins over
+      // the UI's potentially stale array index; never replace both records.
+      proc::migrate_apps(&file_tree, nullptr);
+      if (index < -1) {
+        bad_request(response, request, "Invalid application index.");
+        return;
+      }
+      if (index != -1) {
+        auto &existing_apps = file_tree["apps"];
+        const auto uuid = input_tree.value("uuid", std::string {});
+        if (uuid.empty()) {
+          if (static_cast<size_t>(index) >= existing_apps.size()) {
+            bad_request(response, request, "Application no longer exists. Reload the application list.");
+            return;
+          }
+          input_tree["uuid"] = existing_apps[index]["uuid"];
+        } else if (std::none_of(existing_apps.begin(), existing_apps.end(), [&](const auto &app) {
+                     return app.value("uuid", std::string {}) == uuid;
+                   })) {
+          bad_request(response, request, "Application no longer exists. Reload the application list.");
+          return;
+        }
+      }
+      // Normalize only the input here. Merge once, after all transformations.
+      nlohmann::json normalized_input = {{"apps", nlohmann::json::array()}};
+      proc::migrate_apps(&normalized_input, &input_tree);
+      const std::string target_uuid = index == -1 ? std::string {} : input_tree["uuid"].get<std::string>();
 
       if (input_tree.contains("config-overrides") && input_tree["config-overrides"].is_object()) {
         auto &overrides = input_tree["config-overrides"];
@@ -1357,10 +1393,17 @@ namespace confighttp {
       } catch (...) {}
 
       bool replaced = false;
+      if (!target_uuid.empty() && target_uuid != input_uuid &&
+          std::any_of(apps_node.begin(), apps_node.end(), [&](const auto &app) {
+            return app.value("uuid", std::string {}) == input_uuid;
+          })) {
+        bad_request(response, request, "Application identity already exists. Reload the application list.");
+        return;
+      }
       if (!input_uuid.empty()) {
         for (auto it = apps_node.begin(); it != apps_node.end(); ++it) {
           try {
-            if (it->contains("uuid") && (*it)["uuid"].is_string() && (*it)["uuid"].get<std::string>() == input_uuid) {
+            if (it->contains("uuid") && (*it)["uuid"].is_string() && (*it)["uuid"].get<std::string>() == (target_uuid.empty() ? input_uuid : target_uuid)) {
               *it = input_tree;
               replaced = true;
               break;
@@ -1377,26 +1420,20 @@ namespace confighttp {
         if (!replaced) {
           apps_node.push_back(input_tree);
         }
-      } else {
-        nlohmann::json newApps = nlohmann::json::array();
-        for (size_t i = 0; i < apps_node.size(); ++i) {
-          if (i == index) {
-            try {
-              if ((!input_tree.contains("uuid") || input_tree["uuid"].is_null() || (input_tree["uuid"].is_string() && input_tree["uuid"].get<std::string>().empty())) &&
-                  apps_node[i].contains("uuid") && apps_node[i]["uuid"].is_string()) {
-                input_tree["uuid"] = apps_node[i]["uuid"].get<std::string>();
-              }
-            } catch (...) {}
-            newApps.push_back(input_tree);
-          } else {
-            newApps.push_back(apps_node[i]);
-          }
-        }
-        file_tree["apps"] = newApps;
+      } else if (!replaced) {
+        // A later identity transformation must not silently discard an edit.
+        bad_request(response, request, "Application identity changed. Reload the application list.");
+        return;
       }
 
       // Update apps file and refresh client cache
-      confighttp::refresh_client_apps_cache(file_tree);
+      const auto save_result = confighttp::refresh_client_apps_cache(file_tree);
+      if (save_result != app_save::result::success) {
+        nlohmann::json error = {{"status", false}, {"error", app_save::error_message(save_result)}};
+        response->write(SimpleWeb::StatusCode::server_error_internal_server_error, error.dump(),
+                        { {"Content-Type", "application/json"} });
+        return;
+      }
 
       // Prepare and send the output response.
       nlohmann::json outputTree;
@@ -3157,7 +3194,13 @@ namespace confighttp {
       }
 
       file_tree["apps"] = new_apps;
-      confighttp::refresh_client_apps_cache(file_tree);
+      const auto save_result = confighttp::refresh_client_apps_cache(file_tree);
+      if (save_result != app_save::result::success) {
+        nlohmann::json error = {{"status", false}, {"error", app_save::error_message(save_result)}};
+        response->write(SimpleWeb::StatusCode::server_error_internal_server_error, error.dump(),
+                        { {"Content-Type", "application/json"} });
+        return;
+      }
 
       output_tree["status"] = true;
       send_response(response, output_tree);

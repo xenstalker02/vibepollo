@@ -2788,7 +2788,7 @@ namespace proc {
     }
   }
 
-  void migrate(nlohmann::json &fileTree, const std::string &fileName) {
+  void migrate(nlohmann::json &fileTree, const std::string &fileName, bool *write_ok = nullptr) {
     int last_version = 2;
 
     int file_version = 0;
@@ -2798,11 +2798,18 @@ namespace proc {
 
     if (file_version < last_version) {
       migration_v2(fileTree);
-      file_handler::write_file(fileName.c_str(), fileTree.dump(4));
+      const auto result = file_handler::write_file(fileName.c_str(), fileTree.dump(4));
+      if (result != 0 && write_ok) {
+        *write_ok = false;
+      }
     }
   }
 
-  std::optional<proc::proc_t> parse(const std::string &file_name) {
+  std::optional<proc::proc_t> parse(const std::string &file_name, bool *apps_loaded) {
+    if (apps_loaded) {
+      *apps_loaded = false;
+    }
+    bool migration_write_ok = true;
     // Prepare environment variables.
     auto this_env = bp::this_process::env();
 
@@ -2823,7 +2830,7 @@ namespace proc {
       }
 
       try {
-        migrate(tree, file_name);
+        migrate(tree, file_name, &migration_write_ok);
 
         if (tree.contains("env") && tree["env"].is_object()) {
           for (auto &item : tree["env"].items()) {
@@ -3118,6 +3125,9 @@ namespace proc {
         apps.emplace_back(std::move(ctx));
         }
 
+        if (apps_loaded) {
+          *apps_loaded = migration_write_ok;
+        }
         fail_count = 0;
       } catch (std::exception &e) {
         BOOST_LOG(error) << "Error happened during app loading: "sv << e.what();
@@ -3136,7 +3146,7 @@ namespace proc {
         tree["version"] = 0;
 
         try {
-          migrate(tree, file_name);
+          migrate(tree, file_name, &migration_write_ok);
         } catch (std::exception &e) {
           BOOST_LOG(error) << "Error happened during migration: "sv << e.what();
           break;
@@ -3298,7 +3308,7 @@ namespace proc {
     };
   }
 
-  void refresh(const std::string &file_name, bool needs_terminate) {
+  bool refresh(const std::string &file_name, bool needs_terminate) {
     if (needs_terminate) {
       proc.terminate(false, false);
     }
@@ -3324,10 +3334,11 @@ namespace proc {
     }
 #endif
 
-    auto proc_opt = proc::parse(file_name);
+    bool apps_loaded = false;
+    auto proc_opt = proc::parse(file_name, &apps_loaded);
 
     if (!proc_opt) {
-      return;
+      return false;
     }
 
     // If an app is currently running, do not replace the entire proc_t instance.
@@ -3343,6 +3354,7 @@ namespace proc {
       // No app running: safe to refresh full state (env + apps)
       proc = std::move(*proc_opt);
     }
+    return apps_loaded;
   }
 
   void proc_t::update_apps(std::vector<ctx_t> &&apps, bp::environment &&env) {

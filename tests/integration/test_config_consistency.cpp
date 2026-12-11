@@ -403,6 +403,14 @@ protected:
       const std::string content = file_handler::read_file(tsPath.c_str());
       extractConfigTsOptionsInto(content, options);
     }
+    // Some real controls (microphone buffering) are declared in the component
+    // rather than defaultGroups. Read literal setting-key attributes so a
+    // missing default entry is not confused with a missing UI control.
+    const auto audioVideo = file_handler::read_file("src_assets/common/assets/web/configs/tabs/AudioVideo.vue");
+    const std::regex settingKey(R"DELIM(setting-key\s*=\s*["']([^"']+)["'])DELIM");
+    for (std::sregex_iterator it(audioVideo.begin(), audioVideo.end(), settingKey), end; it != end; ++it) {
+      options.try_emplace((*it)[1].str(), "av");
+    }
     return options;
   }
 
@@ -577,7 +585,10 @@ protected:
 
   // Helper function to validate option existence across files
   static void validateOptionExistence(const std::string &option, const std::map<std::string, std::string, std::less<>> &htmlOptions, const std::map<std::string, std::string, std::less<>> &mdOptions, const std::set<std::string, std::less<>> &jsonOptions, std::vector<std::string> &missingFromFiles) {
-    if (!isOptionInHtml(option, htmlOptions)) {
+    // config.cpp deliberately consumes these obsolete keys without applying
+    // them. They remain documented for upgrades, but must not require controls.
+    const bool unsupportedLegacy = option == "dd_wa_hdr_toggle" || option == "dd_wa_hdr_toggle_delay";
+    if (!unsupportedLegacy && !isOptionInHtml(option, htmlOptions)) {
       missingFromFiles.push_back(std::format("config.html missing: {}", option));
     }
 
@@ -585,7 +596,13 @@ protected:
       missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
     }
 
-    if (!jsonOptions.contains(option)) {
+    // Capture.vue uses an explicit _label key for this control; require both
+    // the translated key and its actual component reference, not an exemption.
+    const bool explicitLabel = option == "lossless_scaling_legacy_auto_detect" &&
+      jsonOptions.contains(option + "_label") &&
+      file_handler::read_file("src_assets/common/assets/web/configs/tabs/Capture.vue").find(
+        "'config." + option + "_label'") != std::string::npos;
+    if (!unsupportedLegacy && !jsonOptions.contains(option) && !explicitLabel) {
       missingFromFiles.push_back(std::format("en.json missing: {}", option));
     }
   }

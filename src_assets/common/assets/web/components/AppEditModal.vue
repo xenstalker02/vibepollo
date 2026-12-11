@@ -2795,6 +2795,7 @@ function onNamePicked(val: Nullable<string>) {
 
 // Cover preview logic removed; Vibepollo no longer fetches or proxies images
 async function save() {
+  if (saving.value) return;
   saving.value = true;
   try {
     // If on Windows and name exactly matches a Playnite game, auto-link it
@@ -2835,6 +2836,9 @@ async function save() {
     }
     emit('saved');
     close();
+  } catch {
+    // The server may have saved before the connection failed; never retry blindly.
+    message?.error('Could not confirm the save. Check the application list before retrying.');
   } finally {
     saving.value = false;
   }

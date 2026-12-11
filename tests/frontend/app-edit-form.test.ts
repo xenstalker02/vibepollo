@@ -11,7 +11,10 @@ import {
   vi,
 } from '../../src_assets/common/assets/web/node_modules/vitest';
 import { h } from '../../src_assets/common/assets/web/node_modules/vue';
-import { NMessageProvider } from '../../src_assets/common/assets/web/node_modules/naive-ui';
+import {
+  NButton,
+  NMessageProvider,
+} from '../../src_assets/common/assets/web/node_modules/naive-ui';
 import { createPinia } from '../../src_assets/common/assets/web/node_modules/pinia';
 import { createI18n } from '../../src_assets/common/assets/web/node_modules/vue-i18n';
 import AppEditModal from '@web/components/AppEditModal.vue';
@@ -69,6 +72,81 @@ describe('AppEditModal', () => {
       .getComponent(AppEditBasicsSection)
       .props('form') as AppForm;
   }
+
+  test.each([
+    [500, { status: false, error: 'Reload failed. Check the saved file before retrying.' }],
+    [200, { status: false, error: 'Write failed.' }],
+    [503, '<html>Unavailable</html>'],
+    [401, { error: 'Unauthorized' }],
+  ])('retains edits and keeps the editor open after HTTP %s failure', async (status, data) => {
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: {} } as never);
+    const post = vi.spyOn(http, 'post').mockResolvedValue({ status, data } as never);
+    const wrapper = mountModal({ name: 'Original', cmd: 'run.exe' });
+    const modal = wrapper.getComponent(AppEditModal);
+    const form = modal.getComponent(AppEditBasicsSection).props('form') as AppForm;
+    form.name = 'Unsaved edit';
+    const save = modal.findAllComponents(NButton).find((b) => b.text() === '_common.save');
+    if (!save) throw new Error('Save button missing');
+    await save.trigger('click');
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(form.name).toBe('Unsaved edit');
+    expect(modal.emitted('saved')).toBeUndefined();
+    expect(modal.emitted('update:modelValue')).toBeUndefined();
+    expect(save.props('loading')).toBe(false);
+    const expected = typeof data === 'object' ? data.error : 'Failed to save application.';
+    expect(wrapper.text()).toContain(expected);
+  });
+
+  test('reports a rejected request without losing edits or retrying', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: {} } as never);
+    const post = vi.spyOn(http, 'post').mockRejectedValue(new Error('private transport details'));
+    const wrapper = mountModal({ name: 'Unsaved edit', cmd: 'run.exe' });
+    const modal = wrapper.getComponent(AppEditModal);
+    const save = modal.findAllComponents(NButton).find((b) => b.text() === '_common.save');
+    if (!save) throw new Error('Save button missing');
+    await save.trigger('click');
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(modal.emitted('saved')).toBeUndefined();
+    expect(modal.emitted('update:modelValue')).toBeUndefined();
+    expect(save.props('loading')).toBe(false);
+    expect(wrapper.text()).toContain(
+      'Could not confirm the save. Check the application list before retrying.',
+    );
+    expect(wrapper.text()).not.toContain('private transport details');
+    expect((modal.getComponent(AppEditBasicsSection).props('form') as AppForm).name).toBe(
+      'Unsaved edit',
+    );
+  });
+
+  test('emits saved and closes only after the pending save succeeds', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({ status: 200, data: {} } as never);
+    let complete: (response: unknown) => void = () => {
+      throw new Error('Request not started');
+    };
+    const post = vi.spyOn(http, 'post').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }) as never,
+    );
+    const wrapper = mountModal({ name: 'Saved app' });
+    const modal = wrapper.getComponent(AppEditModal);
+    const save = modal.findAllComponents(NButton).find((b) => b.text() === '_common.save');
+    if (!save) throw new Error('Save button missing');
+    await save.trigger('click');
+    expect(save.props('loading')).toBe(true);
+    expect(modal.emitted('saved')).toBeUndefined();
+    await modal.get('form').trigger('submit');
+    expect(post).toHaveBeenCalledTimes(1);
+    complete({ status: 200, data: { status: true } });
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(modal.emitted('saved')).toHaveLength(1);
+    expect(modal.emitted('update:modelValue')).toEqual([[false]]);
+    expect(save.props('loading')).toBe(false);
+  });
 
   test('omits unavailable application identifiers from a new form', () => {
     const form = formFromModal();

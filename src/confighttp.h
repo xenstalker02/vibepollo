@@ -18,6 +18,7 @@
 
 // local includes
 #include "http_auth.h"
+#include "app_save_result.h"
 #include "thread_safe.h"
 
 #include <Simple-Web-Server/server_https.hpp>
@@ -60,7 +61,11 @@ namespace confighttp {
   void getSpaEntry(resp_https_t response, req_https_t request);
 
   // Writes the apps file and refreshes the client-visible app cache/list.
-  bool refresh_client_apps_cache(nlohmann::json &file_tree, bool sort_by_name = true);
+  app_save::result refresh_client_apps_cache(nlohmann::json &file_tree, bool sort_by_name = true);
+#ifdef SUNSHINE_TESTS
+  // Test process only. Install/reset while no request is in flight.
+  void set_app_reload_for_tests(std::function<bool(const std::string &)> reload);
+#endif
 
   // Authentication functions
   AuthResult check_auth(const req_https_t &request);

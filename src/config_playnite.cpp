@@ -312,7 +312,11 @@ namespace config {
         changed = true;
       }
       if (changed) {
-        confighttp::refresh_client_apps_cache(file_tree);
+        // The shared helper logs a value-free diagnostic on failure. Do not
+        // retry a write that may already have reached disk.
+        if (confighttp::refresh_client_apps_cache(file_tree) != app_save::result::success) {
+          return;
+        }
       }
     } catch (...) {
       // best-effort; ignore errors

@@ -7,6 +7,21 @@ const baseContext = {
 };
 
 describe('configFieldSchema', () => {
+  test('matches the microphone packet buffer parser range and default', () => {
+    // config.cpp accepts 2-16 packets and defaults to 2; the render stage has a
+    // fixed two-packet prebuffer, so advertising one packet cannot reduce it.
+    const field = getConfigFieldDefinition('mic_buffer_packets', {
+      ...baseContext,
+      currentValue: 2,
+    });
+    expect(field.kind).toBe('number');
+    expect(field.min).toBe(2);
+    expect(field.max).toBe(16);
+    expect(field.placeholder).toBe('2');
+    expect(field.step).toBe(1);
+    expect(field.precision).toBe(0);
+  });
+
   test.each([0, 1, '0', '1'])(
     'keeps back_button_timeout as a number field for %p',
     (currentValue) => {

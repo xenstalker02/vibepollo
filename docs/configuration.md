@@ -214,6 +214,14 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### enable_pairing
+
+Allow clients to pair with this host. Default: `enabled`. Disabling new pairing does not revoke existing clients.
+
+### enable_discovery
+
+Advertise the host for automatic client discovery. Default: `enabled`. When disabled, enter the host address manually in the client.
+
 ### global_prep_cmd
 
 <table>
@@ -237,6 +245,13 @@ editing the `conf` file in a text editor. Use the examples as reference.
             @endcode</td>
     </tr>
 </table>
+
+### global_state_cmd
+
+Commands run when streaming resumes (`do`) or pauses (`undo`). Default: `[]`.
+Use the same JSON array shape as `global_prep_cmd`: objects containing `do`, `undo`, and optional `elevated`.
+Applications can exclude these commands with `exclude-global-state-cmd`.
+These state commands are separate from application launch and termination commands.
 
 ### notify_pre_releases
 
@@ -309,6 +324,11 @@ editing the `conf` file in a text editor. Use the examples as reference.
 </table>
 
 <!-- The update command mechanism was removed. Sunshine now only notifies about updates. -->
+
+### hide_tray_controls
+
+Hide the Force Stop, Restart, and Quit items in the system tray menu. Default: `disabled`.
+This changes menu visibility, not API authorization.
 
 ## Input
 
@@ -689,6 +709,15 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### enable_input_only_mode
+
+Add the Input Only application entry for clients that send controls without receiving video or audio.
+Default: `disabled`. During streaming, the client application list is limited to the running application and Input Only entry.
+
+### forward_rumble
+
+Forward controller rumble feedback to clients. Default: `enabled`.
+
 ### keybindings
 
 <table>
@@ -851,6 +880,28 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### mic_sink
+
+Windows playback endpoint receiving decoded client microphone audio.
+Default: `Speakers (Steam Streaming Microphone)`. Change the name only when the corresponding endpoint differs on the host.
+
+### mic_capture_device
+
+Windows recording endpoint selected as the default microphone during a microphone passthrough session.
+Default: `Microphone (Steam Streaming Microphone)`.
+Applications using the system default microphone can then receive the client microphone.
+
+### mic_buffer_ms
+
+Windows microphone render buffer duration, in milliseconds. Default: `50`; accepted range: `10`–`200`.
+Smaller buffers reduce buffering latency but leave less tolerance for delivery jitter.
+
+### mic_buffer_packets
+
+Number of received Opus microphone packets buffered before playback. Default: `2`; accepted range: `2`–`16`.
+Two packets correspond to 40 ms of initial buffering. The render stage already holds a two-packet prebuffer,
+so values below two cannot reduce that startup delay and are not accepted by the configuration parser.
+
 ### install_steam_audio_drivers
 
 <table>
@@ -898,6 +949,16 @@ editing the `conf` file in a text editor. Use the examples as reference.
             @endcode</td>
     </tr>
 </table>
+
+### keep_sink_default
+
+Keep the virtual audio sink selected as the default playback device while streaming audio is active.
+Default: `enabled`.
+
+### auto_capture_sink
+
+Follow changes to the current default audio sink instead of retaining the initially selected device.
+Default: `enabled`.
 
 ### adapter_name
 
@@ -1426,6 +1487,12 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### dd_paused_virtual_display_timeout_secs
+
+Timeout in seconds before removing a paused session's virtual display when revert-on-disconnect is disabled.
+The configuration parser uses `0` (no timeout) when the key is absent; accepted values are non-negative integers.
+Removing a virtual display while a game is running can cause the game to crash. Use an attended test before enabling a timeout.
+
 ### dd_always_restore_from_golden
 
 <table>
@@ -1673,6 +1740,16 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### dd_wa_hdr_toggle
+
+Unsupported legacy option. The parser consumes this boolean for compatibility but ignores it.
+Enabling it logs a warning; it does not toggle HDR. It is intentionally absent from the current settings UI.
+
+### dd_wa_hdr_toggle_delay
+
+Unsupported legacy option. The parser consumes the old delay (0–3000 ms) but ignores it.
+A positive value logs a warning; it does not schedule an HDR toggle. It is intentionally absent from the current settings UI.
+
 ### dd_wa_dummy_plug_hdr10
 
 <table>
@@ -1751,6 +1828,17 @@ editing the `conf` file in a text editor. Use the examples as reference.
         <td>Specify your own value. The real minimum may differ from this value.</td>
     </tr>
 </table>
+
+### fallback_mode
+
+Display mode used when no client mode is available, including application launches through the web UI.
+Format: `WIDTHxHEIGHTxFPS`; default: `1920x1080x60`.
+
+### lossless_scaling_legacy_auto_detect
+
+Use the legacy timer-based Lossless Scaling auto-detection flow instead of the hotkey flow.
+Default: `disabled`. Applications can override this setting. This option does not enable native in-game frame generation.
+Use it only when the normal Lossless Scaling hotkey workflow fails; detection can be less reliable.
 
 ## Network
 
@@ -2275,6 +2363,12 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### limit_framerate
+
+Limit capture to the client-requested frame rate. Default: `enabled`.
+Capture timing still depends on the capture method, display refresh rate and synchronization settings.
+Disabling the limit can increase work and cause lag on some clients.
+
 ### qp
 
 <table>
@@ -2434,6 +2528,21 @@ editing the `conf` file in a text editor. Use the examples as reference.
             @endcode</td>
     </tr>
 </table>
+
+### envvar_compatibility_mode
+
+Use the compatibility representation of `SUNSHINE_CLIENT_FPS` in application command environments.
+Default: `disabled`. Enable only for older command tooling that needs the legacy frame-rate representation.
+
+### legacy_ordering
+
+Enable the application-ordering workaround for legacy clients that have it permitted in their client settings.
+Default: `disabled`. The workaround uses UTF-8 name prefixes, which can cause problems for scripts or clients that do not handle UTF-8 correctly.
+
+### ignore_encoder_probe_failure
+
+Allow the stream setup path to continue after encoder probing fails. Default: `disabled`.
+This does not make an unavailable encoder usable; streaming can still fail. Keep disabled unless diagnosing a known probe problem.
 
 ### capture
 
@@ -2866,40 +2975,6 @@ They appear in the Frame Limiter section of the settings UI.
     </tr>
 </table>
 
-### nvenc_vbv_increase
-
-<table>
-    <tr>
-        <td>Description</td>
-        <td colspan="2">
-            Single-frame VBV/HRD percentage increase.
-            By default Sunshine uses single-frame VBV/HRD, which means any encoded video frame size is not expected to
-            exceed requested bitrate divided by requested frame rate. Relaxing this restriction can be beneficial and
-            act as low-latency variable bitrate, but may also lead to packet loss if the network doesn't have buffer
-            headroom to handle bitrate spikes. Maximum accepted value is 400, which corresponds to 5x increased
-            encoded video frame upper size limit.
-            @note{This option only applies when using NVENC [encoder](#encoder).}
-            @warning{Can lead to network packet loss.}
-        </td>
-    </tr>
-    <tr>
-        <td>Default</td>
-        <td colspan="2">@code{}
-            0
-            @endcode</td>
-    </tr>
-    <tr>
-        <td>Range</td>
-        <td colspan="2">0-400</td>
-    </tr>
-    <tr>
-        <td>Example</td>
-        <td colspan="2">@code{}
-            nvenc_vbv_increase = 0
-            @endcode</td>
-    </tr>
-</table>
-
 ### nvenc_split_encode
 
 <table>
@@ -2932,6 +3007,40 @@ They appear in the Frame Limiter section of the settings UI.
         <td>Example</td>
         <td colspan="2">@code{}
             nvenc_split_encode = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_vbv_increase
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Single-frame VBV/HRD percentage increase.
+            By default Sunshine uses single-frame VBV/HRD, which means any encoded video frame size is not expected to
+            exceed requested bitrate divided by requested frame rate. Relaxing this restriction can be beneficial and
+            act as low-latency variable bitrate, but may also lead to packet loss if the network doesn't have buffer
+            headroom to handle bitrate spikes. Maximum accepted value is 400, which corresponds to 5x increased
+            encoded video frame upper size limit.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+            @warning{Can lead to network packet loss.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            0
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">0-400</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_vbv_increase = 0
             @endcode</td>
     </tr>
 </table>
@@ -3045,6 +3154,12 @@ They appear in the Frame Limiter section of the settings UI.
             @endcode</td>
     </tr>
 </table>
+
+### nvenc_intra_refresh
+
+Parsed host setting with default `disabled`. The current NVENC implementation does not read this host flag;
+its intra-refresh path instead checks the client's `enableIntraRefresh` request and encoder support.
+Changing this setting alone therefore does not enable intra refresh or resolve bitrate spikes.
 
 ## Intel QuickSync Encoder
 
