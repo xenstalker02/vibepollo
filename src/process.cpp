@@ -2363,8 +2363,7 @@ namespace proc {
       // move-assign a freshly parsed proc_t into this object while terminate() is still
       // executing. Update only the catalog/env, which keeps this object and its cursor
       // intact for any later shutdown terminate().
-      bool apps_loaded = false;
-      auto proc_opt = parse(config::stream.file_apps, &apps_loaded);
+      auto proc_opt = parse(config::stream.file_apps);
       if (proc_opt) {
         update_apps(proc_opt->release_apps(), proc_opt->release_env());
       } else {

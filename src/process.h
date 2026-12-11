@@ -208,7 +208,7 @@ namespace proc {
     bp::environment release_env();
 
   private:
-    friend bool refresh(const std::string &file_name, bool needs_terminate);
+    friend void refresh(const std::string &file_name, bool needs_terminate);
 
     int launch_app_commands();
 
