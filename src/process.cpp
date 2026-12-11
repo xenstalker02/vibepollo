@@ -810,8 +810,7 @@ namespace proc {
       _virtual_display_active(other._virtual_display_active),
 #endif
       _pipe(std::move(other._pipe)),
-      _app_prep_it(other._app_prep_it),
-      _app_prep_begin(other._app_prep_begin)
+      _app_prep_index(other._app_prep_index)
 #ifdef _WIN32
       ,
       _lossless_thread(std::move(other._lossless_thread)),
@@ -843,8 +842,7 @@ namespace proc {
       _process = std::move(other._process);
       _process_group = std::move(other._process_group);
       _pipe = std::move(other._pipe);
-      _app_prep_it = other._app_prep_it;
-      _app_prep_begin = other._app_prep_begin;
+      _app_prep_index = other._app_prep_index;
 #ifdef _WIN32
       _lossless_thread = std::move(other._lossless_thread);
       _lossless_stop_requested.store(other._lossless_stop_requested.load(std::memory_order_acquire), std::memory_order_release);
@@ -1179,8 +1177,7 @@ namespace proc {
         apply_refresh_override(saturating_double(launch_session->fps));
       }
     }
-    _app_prep_begin = std::begin(_app.prep_cmds);
-    _app_prep_it = _app_prep_begin;
+    _app_prep_index = 0;
 
     uint32_t client_width = launch_session->width ? launch_session->width : 1920;
     uint32_t client_height = launch_session->height ? launch_session->height : 1080;
@@ -1646,8 +1643,7 @@ namespace proc {
 
   int proc_t::launch_app_commands() {
     std::error_code ec;
-    _app_prep_begin = std::begin(_app.prep_cmds);
-    _app_prep_it = _app_prep_begin;
+    _app_prep_index = 0;
 
     // Executed when returning from function on failure
     auto fg = util::fail_guard([&]() {
@@ -1660,8 +1656,8 @@ namespace proc {
     std::string lossless_install_dir_hint;
 #endif
 
-    for (; _app_prep_it != std::end(_app.prep_cmds); ++_app_prep_it) {
-      auto &cmd = *_app_prep_it;
+    for (; _app_prep_index < _app.prep_cmds.size(); ++_app_prep_index) {
+      auto &cmd = _app.prep_cmds[_app_prep_index];
 
       // Skip empty commands
       if (cmd.do_cmd.empty()) {
@@ -2169,6 +2165,11 @@ namespace proc {
   }
 
   void proc_t::terminate(bool immediate, bool needs_refresh, bool skip_display_revert) {
+    // Serialize teardown against refresh(). refresh() may replace the whole proc_t when
+    // no app is running, which would clear _app.prep_cmds underneath this function and
+    // reset the preparation cursor; that race skipped undo commands and could leave the
+    // shutdown path terminating a freshly default-constructed proc_t.
+    std::unique_lock<std::mutex> lifecycle_lock(_lifecycle_mutex);
     std::error_code ec;
     const bool had_active_app = _app_id > 0;
     const bool was_placebo = placebo;
@@ -2219,8 +2220,12 @@ namespace proc {
     const bool should_dispatch_revert = has_run && !proc::proc.get_last_run_app_name().empty();
     const auto undo_timeout = std::max(_app.exit_timeout, std::chrono::seconds(15));
 
-    for (; _app_prep_it != _app_prep_begin; --_app_prep_it) {
-      auto &cmd = *(_app_prep_it - 1);
+    if (_app_prep_index > _app.prep_cmds.size()) {
+      BOOST_LOG(warning) << "App preparation cursor was out of range; clamping before undo."sv;
+      _app_prep_index = _app.prep_cmds.size();
+    }
+    for (; _app_prep_index > 0; --_app_prep_index) {
+      auto &cmd = _app.prep_cmds[_app_prep_index - 1];
 
       if (cmd.undo_cmd.empty()) {
         continue;
@@ -2340,6 +2345,7 @@ namespace proc {
     _app_launch_time = {};
     _app_id = -1;
     _app_name.clear();
+    _app_prep_index = 0;
     _app = {};
     display_name.clear();
     initial_display.clear();
@@ -2353,7 +2359,17 @@ namespace proc {
     }
 
     if (needs_refresh) {
-      refresh(config::stream.file_apps, false);
+      // Do not call refresh() here: with _app_id already reset to -1, refresh() would
+      // move-assign a freshly parsed proc_t into this object while terminate() is still
+      // executing. Update only the catalog/env, which keeps this object and its cursor
+      // intact for any later shutdown terminate().
+      bool apps_loaded = false;
+      auto proc_opt = parse(config::stream.file_apps, &apps_loaded);
+      if (proc_opt) {
+        update_apps(proc_opt->release_apps(), proc_opt->release_env());
+      } else {
+        BOOST_LOG(warning) << "Failed to refresh app catalog after termination."sv;
+      }
     }
 
     // Clear any per-app runtime config overrides now that the app is terminating.
@@ -3329,6 +3345,10 @@ namespace proc {
     if (!proc_opt) {
       return;
     }
+
+    // Full replacement resets _app and its preparation cursor, so it must not run while
+    // terminate() is walking that state. terminate() also takes this lock.
+    std::scoped_lock lifecycle_lock(proc._lifecycle_mutex);
 
     // If an app is currently running, do not replace the entire proc_t instance.
     // Replacing it would drop tracking state and cause the active stream loop

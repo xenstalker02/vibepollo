@@ -208,6 +208,8 @@ namespace proc {
     bp::environment release_env();
 
   private:
+    friend bool refresh(const std::string &file_name, bool needs_terminate);
+
     int launch_app_commands();
 
     int _app_id = 0;
@@ -222,6 +224,10 @@ namespace proc {
     std::string _active_client_uuid;
 
     mutable std::mutex _apps_mutex;
+
+    // Serializes full proc_t replacement (refresh) against teardown. A full replacement
+    // clears _app and its preparation commands, so it must not race terminate().
+    std::mutex _lifecycle_mutex;
 
     // If no command associated with _app_id, yet it's still running
     bool placebo {};
@@ -241,8 +247,10 @@ namespace proc {
 #endif
 
     file_t _pipe;
-    std::vector<cmd_t>::const_iterator _app_prep_it;
-    std::vector<cmd_t>::const_iterator _app_prep_begin;
+    // Index into _app.prep_cmds. An index stays valid across moves and _app replacement;
+    // an iterator into the vector would dangle after terminate() clears _app or refresh()
+    // move-assigns a new proc_t (the crash seen when shutdown terminated again).
+    std::size_t _app_prep_index {0};
 
 #ifdef _WIN32
     void start_lossless_scaling_support(std::unordered_set<DWORD> baseline_pids, const playnite_launcher::lossless::lossless_scaling_app_metadata &metadata, std::string install_dir_hint_utf8, DWORD root_pid);
