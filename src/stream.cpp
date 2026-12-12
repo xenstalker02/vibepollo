@@ -1061,7 +1061,12 @@ namespace stream {
   constexpr std::uint32_t CONTROL_AUTH_FAILURE_LIMIT = 5;
 
   bool control_auth_failure_should_stop(std::uint32_t &consecutive_failures) {
-    return ++consecutive_failures >= CONTROL_AUTH_FAILURE_LIMIT;
+    if (consecutive_failures < CONTROL_AUTH_FAILURE_LIMIT) {
+      ++consecutive_failures;
+    } else {
+      consecutive_failures = CONTROL_AUTH_FAILURE_LIMIT;
+    }
+    return consecutive_failures >= CONTROL_AUTH_FAILURE_LIMIT;
   }
 
   void control_auth_success(std::uint32_t &consecutive_failures) {
@@ -1378,7 +1383,11 @@ namespace stream {
 
       if (payload.size() < sizeof(int32_t)) return;
       auto tagged_cipher_length = util::endian::big(*(int32_t *) payload.data());
-      if (tagged_cipher_length < 0 || static_cast<size_t>(tagged_cipher_length) > payload.size() - sizeof(int32_t)) return;
+      if (tagged_cipher_length < 0 ||
+          static_cast<size_t>(tagged_cipher_length) < crypto::cipher::tag_size ||
+          static_cast<size_t>(tagged_cipher_length) > payload.size() - sizeof(int32_t)) {
+        return;
+      }
       std::string_view tagged_cipher {payload.data() + sizeof(tagged_cipher_length), (size_t) tagged_cipher_length};
 
       std::vector<uint8_t> plaintext;
@@ -1386,15 +1395,13 @@ namespace stream {
       auto &cipher = session->control.cipher;
       auto &iv = session->control.legacy_input_enc_iv;
       if (cipher.decrypt(tagged_cipher, plaintext, &iv)) {
-        if (control_auth_failure_should_stop(session->control.auth_failures)) {
-          BOOST_LOG(error) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], stopping session"sv;
-          session::stop(*session);
-        } else {
-          BOOST_LOG(warning) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], packet discarded"sv;
-        }
+        // Legacy IDX_INPUT_DATA chains each IV from the previous packet's trailing
+        // ciphertext bytes (below), so discarding a failed packet desynchronizes
+        // the IV for all subsequent packets and cannot recover; stop immediately.
+        BOOST_LOG(error) << "Failed to verify tag [IDX_INPUT_DATA] for ["sv << session->device_name << "], stopping session"sv;
+        session::stop(*session);
         return;
       }
-      control_auth_success(session->control.auth_failures);
 
       if (tagged_cipher_length >= 16 + iv.size()) {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
@@ -1696,14 +1703,19 @@ namespace stream {
       std::vector<uint8_t> plaintext;
       if (cipher.decrypt(tagged_cipher, plaintext, &iv)) {
         if (control_auth_failure_should_stop(session->control.auth_failures)) {
-          BOOST_LOG(error) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], stopping session"sv;
+          BOOST_LOG(error) << "Failed to verify tag [IDX_ENCRYPTED] for ["sv << session->device_name << "] ["sv << session->control.auth_failures << " consecutive], stopping session"sv;
           session::stop(*session);
         } else {
-          BOOST_LOG(warning) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], packet discarded"sv;
+          BOOST_LOG(warning) << "Failed to verify tag [IDX_ENCRYPTED] for ["sv << session->device_name << "] ["sv << session->control.auth_failures << " consecutive], packet discarded"sv;
         }
         return;
       }
       control_auth_success(session->control.auth_failures);
+
+      if (plaintext.size() < 4) {
+        BOOST_LOG(warning) << "Control: Decrypted packet too short ("sv << plaintext.size() << " bytes)"sv;
+        return;
+      }
 
       auto type = *(std::uint16_t *) plaintext.data();
       std::string_view next_payload {(char *) plaintext.data() + 4, plaintext.size() - 4};

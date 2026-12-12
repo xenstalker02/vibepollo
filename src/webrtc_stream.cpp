@@ -2519,7 +2519,12 @@ namespace webrtc_stream {
 
 #ifdef _WIN32
         prepare_virtual_display_for_webrtc_session(launch_session, allow_display_changes);
-        if (allow_display_changes || launch_session->virtual_display_recreated_on_demand) {
+        const bool should_apply_display_request =
+          rtsp_stream::should_apply_session_display_request(allow_display_changes, *launch_session);
+        if (launch_session->virtual_display_recreated_on_demand && !should_apply_display_request) {
+          BOOST_LOG(warning) << "Display helper: WebRTC resume virtual-display recreation failed; leaving physical displays unchanged.";
+        }
+        if (should_apply_display_request) {
           BOOST_LOG(debug) << "Display helper: applying WebRTC display request on "
                            << (allow_display_changes ? "normal start" : "resume virtual-display recreation")
                            << " for client '" << launch_session->client_name << "'.";

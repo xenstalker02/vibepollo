@@ -65,3 +65,12 @@ TEST(ControlAuthFailureTests, SustainedBadPacketsStillStopSession) {
   ASSERT_TRUE(stopped);
   ASSERT_EQ(failures, 5u);
 }
+
+TEST(ControlAuthFailureTests, FailureCounterSaturatesAtLimit) {
+  std::uint32_t failures = 0;
+  for (int i = 0; i < 10; ++i) {
+    const bool stopped = stream::control_auth_failure_should_stop(failures);
+    ASSERT_EQ(stopped, i >= 4);
+  }
+  ASSERT_EQ(failures, 5u);
+}

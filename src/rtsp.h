@@ -109,6 +109,26 @@ namespace rtsp_stream {
 
   };
 
+  /**
+   * @brief Returns true when on-demand resume recreation produced an active virtual display.
+   */
+  inline bool recreated_virtual_display_ready(const launch_session_t &session) noexcept {
+    return session.virtual_display_recreated_on_demand &&
+           session.virtual_display &&
+           !session.virtual_display_device_id.empty();
+  }
+
+  /**
+   * @brief Returns true when the display helper should apply a session's display request.
+   *
+   * On resume (allow_display_changes == false), only applies when an on-demand virtual
+   * display recreation actually produced a live display; otherwise physical displays are
+   * left unchanged.
+   */
+  inline bool should_apply_session_display_request(bool allow_display_changes, const launch_session_t &session) noexcept {
+    return allow_display_changes || recreated_virtual_display_ready(session);
+  }
+
   void launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
 
   /**

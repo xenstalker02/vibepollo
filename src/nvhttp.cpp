@@ -2572,14 +2572,11 @@ namespace nvhttp {
       // change the active displays.
       // On resume, only apply when the recreated virtual display really exists;
       // otherwise the helper would reconfigure the physical monitors mid-session.
-      const bool recreated_virtual_display_ready = launch_session->virtual_display_recreated_on_demand &&
-                                                   launch_session->virtual_display &&
-                                                   !launch_session->virtual_display_device_id.empty();
-      if (launch_session->virtual_display_recreated_on_demand && !recreated_virtual_display_ready && !allow_display_changes) {
+      const bool should_apply_display_request =
+        rtsp_stream::should_apply_session_display_request(allow_display_changes, *launch_session);
+      if (launch_session->virtual_display_recreated_on_demand && !should_apply_display_request) {
         BOOST_LOG(warning) << "Display helper: resume virtual-display recreation failed; leaving physical displays unchanged.";
       }
-      const bool should_apply_display_request =
-        allow_display_changes || recreated_virtual_display_ready;
       if (should_apply_display_request) {
         BOOST_LOG(debug) << "Display helper: applying session display request on "
                          << (allow_display_changes ? "normal start/resume" : "resume virtual-display recreation")
