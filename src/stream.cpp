@@ -915,7 +915,15 @@ namespace stream {
         return;
       }
 
-      session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      // Refresh the ping timeout only for traffic that shows a live client: a new
+      // connection, or any packet on the legacy (non-13) control protocol. On the
+      // encrypted protocol (13) the refresh happens in the IDX_ENCRYPTED handler,
+      // after the packet passes cipher.decrypt(), so packets that fail the tag
+      // check cannot keep a session alive.
+      if (event.type == ENET_EVENT_TYPE_CONNECT ||
+          (event.type == ENET_EVENT_TYPE_RECEIVE && session->config.controlProtocolType != 13)) {
+        session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      }
 
       switch (event.type) {
         case ENET_EVENT_TYPE_RECEIVE:
@@ -1711,6 +1719,8 @@ namespace stream {
         return;
       }
       control_auth_success(session->control.auth_failures);
+      // Encrypted control protocol (13): only a verified packet refreshes the ping timeout.
+      session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
 
       if (plaintext.size() < 4) {
         BOOST_LOG(warning) << "Control: Decrypted packet too short ("sv << plaintext.size() << " bytes)"sv;
