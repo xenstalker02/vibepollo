@@ -488,6 +488,7 @@ namespace stream {
 
       net::peer_t peer;
       std::uint32_t seq;
+      std::uint32_t auth_failures {0};  // Consecutive control packets that failed AES-GCM verification
 
       platf::feedback_queue_t feedback_queue;
       safe::mail_raw_t::event_t<video::hdr_info_t> hdr_queue;
@@ -1054,6 +1055,19 @@ namespace stream {
     }
   }  // namespace fec
 
+  // A control packet that fails AES-GCM verification is discarded unread. Ending the
+  // session on a single failure kills the game on one corrupted packet from the client,
+  // so only a run of consecutive failures stops it; any verified packet resets the run.
+  constexpr std::uint32_t CONTROL_AUTH_FAILURE_LIMIT = 5;
+
+  bool control_auth_failure_should_stop(std::uint32_t &consecutive_failures) {
+    return ++consecutive_failures >= CONTROL_AUTH_FAILURE_LIMIT;
+  }
+
+  void control_auth_success(std::uint32_t &consecutive_failures) {
+    consecutive_failures = 0;
+  }
+
   /**
    * @brief Combines two buffers and inserts new buffers at each slice boundary of the result.
    * @param insert_size The number of bytes to insert.
@@ -1372,13 +1386,15 @@ namespace stream {
       auto &cipher = session->control.cipher;
       auto &iv = session->control.legacy_input_enc_iv;
       if (cipher.decrypt(tagged_cipher, plaintext, &iv)) {
-        // something went wrong :(
-
-        BOOST_LOG(error) << "Failed to verify tag"sv;
-
-        session::stop(*session);
+        if (control_auth_failure_should_stop(session->control.auth_failures)) {
+          BOOST_LOG(error) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], stopping session"sv;
+          session::stop(*session);
+        } else {
+          BOOST_LOG(warning) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], packet discarded"sv;
+        }
         return;
       }
+      control_auth_success(session->control.auth_failures);
 
       if (tagged_cipher_length >= 16 + iv.size()) {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
@@ -1679,13 +1695,15 @@ namespace stream {
 
       std::vector<uint8_t> plaintext;
       if (cipher.decrypt(tagged_cipher, plaintext, &iv)) {
-        // something went wrong :(
-
-        BOOST_LOG(error) << "Failed to verify tag"sv;
-
-        session::stop(*session);
+        if (control_auth_failure_should_stop(session->control.auth_failures)) {
+          BOOST_LOG(error) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], stopping session"sv;
+          session::stop(*session);
+        } else {
+          BOOST_LOG(warning) << "Failed to verify tag ["sv << session->control.auth_failures << " consecutive], packet discarded"sv;
+        }
         return;
       }
+      control_auth_success(session->control.auth_failures);
 
       auto type = *(std::uint16_t *) plaintext.data();
       std::string_view next_payload {(char *) plaintext.data() + 4, plaintext.size() - 4};
