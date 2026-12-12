@@ -670,7 +670,9 @@ namespace nvhttp {
           BOOST_LOG(info) << "No physical monitors detected. Automatically enabling virtual display.";
           request_virtual_display = true;
         }
-        if (allow_display_changes) {
+        // Resume with no live virtual display sets virtual_display_recreated_on_demand;
+        // the display must be created here or the later apply targets the physical screen.
+        if (allow_display_changes || launch_session->virtual_display_recreated_on_demand) {
           apply_virtual_display_request(request_virtual_display);
           if (launch_session->virtual_display && !launch_session->virtual_display_device_id.empty()) {
             config::set_runtime_output_name_override(launch_session->virtual_display_device_id);
@@ -2568,8 +2570,16 @@ namespace nvhttp {
       // We want to prepare display only if there are no active sessions at
       // the moment. This should be done before probing encoders as it could
       // change the active displays.
+      // On resume, only apply when the recreated virtual display really exists;
+      // otherwise the helper would reconfigure the physical monitors mid-session.
+      const bool recreated_virtual_display_ready = launch_session->virtual_display_recreated_on_demand &&
+                                                   launch_session->virtual_display &&
+                                                   !launch_session->virtual_display_device_id.empty();
+      if (launch_session->virtual_display_recreated_on_demand && !recreated_virtual_display_ready && !allow_display_changes) {
+        BOOST_LOG(warning) << "Display helper: resume virtual-display recreation failed; leaving physical displays unchanged.";
+      }
       const bool should_apply_display_request =
-        allow_display_changes || launch_session->virtual_display_recreated_on_demand;
+        allow_display_changes || recreated_virtual_display_ready;
       if (should_apply_display_request) {
         BOOST_LOG(debug) << "Display helper: applying session display request on "
                          << (allow_display_changes ? "normal start/resume" : "resume virtual-display recreation")
